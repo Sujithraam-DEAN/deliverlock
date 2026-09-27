@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { processOutboxEmails } from '@/lib/email';
 
 export interface FulfillResult {
   success: boolean;
@@ -119,11 +120,12 @@ export async function fulfillDeliverable({
     });
   }
 
-  // F. Trigger asynchronous email worker in background
-  fetch(`${origin}/api/workers/process-emails`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-  }).catch((err) => console.warn('[Fulfill Engine] Email worker trigger notice:', err.message));
+  // F. Process email dispatch directly to guarantee delivery in serverless environment
+  try {
+    await processOutboxEmails();
+  } catch (emailErr) {
+    console.warn('[Fulfill Engine] Email worker dispatch notice:', emailErr);
+  }
 
   return {
     success: true,

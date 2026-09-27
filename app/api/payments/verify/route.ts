@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { fulfillDeliverable } from '@/lib/payments/fulfill';
+import { processOutboxEmails } from '@/lib/email';
 
 /**
  * Payment verification and polling endpoint.
@@ -31,11 +32,9 @@ export async function POST(request: Request) {
 
     // 2. If already fulfilled (e.g. by webhook), return verified status immediately
     if (deliverable.status === 'paid') {
-      const origin = request.headers.get('origin') || process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
-      fetch(`${origin}/api/workers/process-emails`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      }).catch(() => {});
+      try {
+        await processOutboxEmails();
+      } catch {}
 
       return NextResponse.json({
         deliverableId: deliverable.id,
