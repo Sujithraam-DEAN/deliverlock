@@ -56,6 +56,7 @@ export default function PaywallClient({ deliverable, freelancer }: PaywallClient
     orderId: string;
   } | null>(null);
   const [pollingStatus, setPollingStatus] = useState<'idle' | 'polling' | 'verified' | 'timeout'>('idle');
+  const [directClaimUrl, setDirectClaimUrl] = useState<string | null>(null);
   const [manualVerifying, setManualVerifying] = useState(false);
 
   const handleManualVerify = async () => {
@@ -71,6 +72,7 @@ export default function PaywallClient({ deliverable, freelancer }: PaywallClient
       });
       const data = await res.json();
       if (data.isPaid) {
+        if (data.claimUrl) setDirectClaimUrl(data.claimUrl);
         setPollingStatus('verified');
       } else {
         window.location.reload();
@@ -103,6 +105,7 @@ export default function PaywallClient({ deliverable, freelancer }: PaywallClient
         });
         const data = await res.json();
         if (data.isPaid) {
+          if (data.claimUrl) setDirectClaimUrl(data.claimUrl);
           clearInterval(interval);
           setPollingStatus('verified');
         } else if (attempts >= maxAttempts) {
@@ -410,13 +413,23 @@ export default function PaywallClient({ deliverable, freelancer }: PaywallClient
                       </p>
                     </div>
 
+                    {directClaimUrl && (
+                      <a
+                        href={directClaimUrl}
+                        className="gradient-btn w-full py-3.5 px-4 rounded-xl text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-lg shadow-indigo-500/20 hover:scale-[1.02] transition-transform cursor-pointer"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>Download Raw Master Deliverable</span>
+                      </a>
+                    )}
+
                     <div className="p-4 bg-indigo-950/40 rounded-2xl border border-indigo-500/30 text-left space-y-2">
                       <div className="flex items-center gap-2 text-indigo-300 font-semibold text-sm">
                         <Mail className="w-4 h-4 text-indigo-400" />
-                        <span>Download link sent to your email</span>
+                        <span>Backup link sent to your email</span>
                       </div>
                       <p className="text-xs text-gray-300 leading-relaxed">
-                        To protect deliverable security, your secure download link has been emailed directly to{' '}
+                        To protect deliverable security, a backup download link has also been emailed directly to{' '}
                         <strong className="text-white font-mono">{email}</strong>.
                       </p>
                       <div className="pt-1 text-[11px] text-gray-400 space-y-0.5">

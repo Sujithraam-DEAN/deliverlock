@@ -1,12 +1,15 @@
 import { createAdminClient } from '@/lib/supabase/admin';
+import nodemailer from 'nodemailer';
 import { Resend } from 'resend';
 
 export async function processOutboxEmails() {
   try {
     const supabase = createAdminClient();
+    const smtpUser = process.env.SMTP_USER;
+    const smtpPass = process.env.SMTP_PASS;
     const resendApiKey = process.env.RESEND_API_KEY;
 
-    // Fetch pending emails from email_outbox where retry_count < 3
+    // 1. Fetch pending emails from email_outbox where retry_count < 3
     const { data: pendingEmails, error: fetchError } = await supabase
       .from('email_outbox')
       .select('*')
@@ -23,6 +26,18 @@ export async function processOutboxEmails() {
       return { message: 'No pending emails in outbox', processed: 0 };
     }
 
+    // Configure Gmail SMTP transporter if credentials are provided
+    const smtpTransporter = smtpUser && smtpPass
+      ? nodemailer.createTransport({
+          service: 'gmail',
+          auth: {
+            user: smtpUser.trim(),
+            pass: smtpPass.trim().replace(/\s+/g, ''), // strip any spaces in app password
+          },
+        })
+      : null;
+
+    // Resend fallback
     const resend = resendApiKey && !resendApiKey.includes('placeholder')
       ? new Resend(resendApiKey)
       : null;
@@ -82,65 +97,84 @@ export async function processOutboxEmails() {
       `;
 
       try {
-        if (!resend) {
-          console.warn(`[Email Worker] Resend key not configured. Marking email to ${recipientEmail} as simulated sent.`);
+        // Priority 1: Gmail SMTP (Sends to ANY email address, zero domain required, 100% free)
+        if (smtpTransporter && smtpUser) {
+          const info = await smtpTransporter.sendMail({
+            from: `"DeliverLock" <${smtpUser.trim()}>`,
+            to: recipientEmail,
+            subject: emailSubject,
+            html: emailHtml,
+          });
+
           await supabase
             .from('email_outbox')
             .update({ status: 'sent' } as any)
             .eq('id', emailRow.id);
-          results.push({ id: emailRow.id, status: 'simulated_sent', recipient: recipientEmail });
+
+          results.push({ id: emailRow.id, status: 'sent', provider: 'gmail_smtp', messageId: info.messageId, recipient: recipientEmail });
           continue;
         }
 
-        const fromAddress = process.env.RESEND_FROM_EMAIL || 'DeliverLock <onboarding@resend.dev>';
-        let sendResult = await resend.emails.send({
-          from: fromAddress,
-          to: [recipientEmail],
-          subject: emailSubject,
-          html: emailHtml,
-        });
-
-        // If Resend returns sandbox restriction (can only send to verified owner address)
-        if (
-          sendResult.error &&
-          sendResult.error.message.includes('only send testing emails to your own email address')
-        ) {
-          const ownerMatch = sendResult.error.message.match(/\(([^)]+)\)/);
-          const ownerEmail = ownerMatch ? ownerMatch[1] : 'sujithraam3@gmail.com';
-          console.warn(
-            `[Email Worker] Resend Sandbox Restriction: Rerouting test email for ${recipientEmail} to Resend account owner ${ownerEmail}`
-          );
-
-          const devNoticeHtml = `
-            <div style="background-color: #1e1b4b; border: 1px solid #4f46e5; color: #e0e7ff; padding: 14px 18px; border-radius: 8px; margin-bottom: 20px; font-family: sans-serif; font-size: 13px; line-height: 1.5;">
-              <strong style="color: #a5b4fc;">[DeliverLock Sandbox Notice]</strong><br/>
-              Resend with <code>onboarding@resend.dev</code> only delivers to your registered account owner (<code>${ownerEmail}</code>).<br/>
-              Intended recipient was: <strong>${recipientEmail}</strong>.<br/>
-              <em>To deliver directly to any client email address, add and verify your custom domain in Resend Dashboard.</em>
-            </div>
-            ${emailHtml}
-          `;
-
-          sendResult = await resend.emails.send({
+        // Priority 2: Resend
+        if (resend) {
+          const fromAddress = process.env.RESEND_FROM_EMAIL || 'DeliverLock <onboarding@resend.dev>';
+          let sendResult = await resend.emails.send({
             from: fromAddress,
-            to: [ownerEmail],
-            subject: `[Sandbox Delivery → ${recipientEmail}] ${emailSubject}`,
-            html: devNoticeHtml,
+            to: [recipientEmail],
+            subject: emailSubject,
+            html: emailHtml,
           });
+
+          // Handle Resend sandbox restriction fallback
+          if (
+            sendResult.error &&
+            sendResult.error.message.includes('only send testing emails to your own email address')
+          ) {
+            const ownerMatch = sendResult.error.message.match(/\(([^)]+)\)/);
+            const ownerEmail = ownerMatch ? ownerMatch[1] : 'sujithraam3@gmail.com';
+            console.warn(
+              `[Email Worker] Resend Sandbox Restriction: Rerouting test email for ${recipientEmail} to owner ${ownerEmail}`
+            );
+
+            const devNoticeHtml = `
+              <div style="background-color: #1e1b4b; border: 1px solid #4f46e5; color: #e0e7ff; padding: 14px 18px; border-radius: 8px; margin-bottom: 20px; font-family: sans-serif; font-size: 13px; line-height: 1.5;">
+                <strong style="color: #a5b4fc;">[DeliverLock Sandbox Notice]</strong><br/>
+                Resend with <code>onboarding@resend.dev</code> only delivers to your registered account owner (<code>${ownerEmail}</code>).<br/>
+                Intended recipient was: <strong>${recipientEmail}</strong>.<br/>
+                <em>To deliver directly to any client email address for free without buying a domain, use SMTP_USER and SMTP_PASS.</em>
+              </div>
+              ${emailHtml}
+            `;
+
+            sendResult = await resend.emails.send({
+              from: fromAddress,
+              to: [ownerEmail],
+              subject: `[Sandbox Delivery → ${recipientEmail}] ${emailSubject}`,
+              html: devNoticeHtml,
+            });
+          }
+
+          if (sendResult.error) {
+            throw new Error(sendResult.error.message);
+          }
+
+          await supabase
+            .from('email_outbox')
+            .update({ status: 'sent' } as any)
+            .eq('id', emailRow.id);
+
+          results.push({ id: emailRow.id, status: 'sent', provider: 'resend', resendId: sendResult.data?.id, recipient: recipientEmail });
+          continue;
         }
 
-        if (sendResult.error) {
-          throw new Error(sendResult.error.message);
-        }
-
+        // Priority 3: Simulated send if no email provider is configured
+        console.warn(`[Email Worker] No email provider configured. Marking email to ${recipientEmail} as simulated sent.`);
         await supabase
           .from('email_outbox')
-          .update({
-            status: 'sent',
-          } as any)
+          .update({ status: 'sent' } as any)
           .eq('id', emailRow.id);
 
-        results.push({ id: emailRow.id, status: 'sent', resendId: sendResult.data?.id, recipient: recipientEmail });
+        results.push({ id: emailRow.id, status: 'simulated_sent', recipient: recipientEmail });
       } catch (err: unknown) {
         const errorMsg = err instanceof Error ? err.message : 'Send failed';
         console.error(`[Email Worker] Failed to send email id ${emailRow.id}:`, errorMsg);
