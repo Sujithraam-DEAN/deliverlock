@@ -93,6 +93,7 @@ export type Database = {
           amount_cents: number;
           platform_fee_cents?: number | null;
           payout_amount_cents?: number | null;
+          payout_eligible_at?: string | null;
           status: string;
           payout_status: string;
           created_at: string;
@@ -105,6 +106,7 @@ export type Database = {
           amount_cents: number;
           platform_fee_cents?: number | null;
           payout_amount_cents?: number | null;
+          payout_eligible_at?: string | null;
           status?: string;
           payout_status?: string;
           created_at?: string;
@@ -117,6 +119,7 @@ export type Database = {
           amount_cents?: number;
           platform_fee_cents?: number | null;
           payout_amount_cents?: number | null;
+          payout_eligible_at?: string | null;
           status?: string;
           payout_status?: string;
           created_at?: string;
@@ -203,6 +206,30 @@ export type Database = {
           payload?: Json;
           status?: string;
           retry_count?: number;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      disputes: {
+        Row: {
+          id: string;
+          deliverable_id: string;
+          reason: string;
+          resolved: boolean;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          deliverable_id: string;
+          reason: string;
+          resolved?: boolean;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          deliverable_id?: string;
+          reason?: string;
+          resolved?: boolean;
           created_at?: string;
         };
         Relationships: [];

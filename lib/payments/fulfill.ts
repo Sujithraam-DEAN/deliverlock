@@ -62,7 +62,9 @@ export async function fulfillDeliverable({
     .update({ status: 'paid' })
     .eq('id', deliverable.id);
 
-  // B. Insert or update payments row
+  // B. Insert or update payments row (Payout hold window: 7 days after capture)
+  const payoutEligibleAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+
   const basePaymentPayload: Record<string, unknown> = {
     deliverable_id: deliverable.id,
     razorpay_payment_id: paymentId,
@@ -70,6 +72,7 @@ export async function fulfillDeliverable({
     amount_cents: deliverable.amount_cents,
     status: 'captured',
     payout_status: 'pending',
+    payout_eligible_at: payoutEligibleAt,
   };
 
   const { error: pError } = await supabase.from('payments').insert({

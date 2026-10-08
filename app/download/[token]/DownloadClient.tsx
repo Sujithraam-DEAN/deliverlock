@@ -13,6 +13,7 @@ import {
   FileCheck,
   HardDrive
 } from 'lucide-react';
+import PublicFooter from '@/components/PublicFooter';
 
 interface DownloadClientProps {
   token: string;
@@ -39,9 +40,51 @@ export default function DownloadClient({ token, deliverable, tokenDetails }: Dow
   const [downloadCount, setDownloadCount] = useState(tokenDetails.downloadCount);
   const [copied, setCopied] = useState(false);
 
+  // Dispute reporting state
+  const [showDisputeForm, setShowDisputeForm] = useState(false);
+  const [disputeReason, setDisputeReason] = useState('');
+  const [disputeSubmitting, setDisputeSubmitting] = useState(false);
+  const [disputeSubmitted, setDisputeSubmitted] = useState(false);
+  const [disputeError, setDisputeError] = useState<string | null>(null);
+
   const remainingDownloads = Math.max(0, tokenDetails.maxDownloads - downloadCount);
   const isExpired = tokenDetails.isExpired;
   const isExhausted = remainingDownloads <= 0 || tokenDetails.isExhausted;
+
+  const handleReportDispute = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!disputeReason || disputeReason.trim().length < 5) {
+      setDisputeError('Please enter a reason of at least 5 characters.');
+      return;
+    }
+
+    setDisputeSubmitting(true);
+    setDisputeError(null);
+
+    try {
+      const res = await fetch('/api/disputes/report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token,
+          reason: disputeReason.trim(),
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to submit dispute.');
+      }
+
+      setDisputeSubmitted(true);
+      setShowDisputeForm(false);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Error submitting dispute.';
+      setDisputeError(msg);
+    } finally {
+      setDisputeSubmitting(false);
+    }
+  };
 
   const handleDownload = async () => {
     setErrorMsg(null);
@@ -233,11 +276,77 @@ export default function DownloadClient({ token, deliverable, tokenDetails }: Dow
           )}
         </div>
 
+        {/* Dispute / Problem Reporting Action */}
+        <div className="pt-2 border-t border-gray-800/60">
+          {disputeSubmitted ? (
+            <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs space-y-1">
+              <div className="flex items-center gap-2 font-semibold text-amber-400">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>Problem Reported</span>
+              </div>
+              <p>Your dispute has been logged with platform administrators. Payout holds are active while under review. You retain full download access.</p>
+            </div>
+          ) : showDisputeForm ? (
+            <form onSubmit={handleReportDispute} className="p-4 rounded-2xl bg-gray-900 border border-gray-800 space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Report a problem with this file</span>
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setShowDisputeForm(false)}
+                  className="text-xs text-gray-400 hover:text-white"
+                >
+                  Cancel
+                </button>
+              </div>
+
+              {disputeError && (
+                <p className="text-[11px] text-rose-400 bg-rose-500/10 p-2 rounded-lg border border-rose-500/20">
+                  {disputeError}
+                </p>
+              )}
+
+              <textarea
+                value={disputeReason}
+                onChange={(e) => setDisputeReason(e.target.value)}
+                placeholder="Describe the issue (e.g. wrong version, corrupted file, missing assets)..."
+                rows={3}
+                required
+                className="w-full bg-gray-950 border border-gray-800 rounded-xl p-2.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-amber-500 transition-all"
+              />
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="submit"
+                  disabled={disputeSubmitting}
+                  className="px-3.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-xs font-semibold text-amber-200 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {disputeSubmitting ? 'Submitting...' : 'Submit Report'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="flex items-center justify-between text-xs text-gray-400">
+              <span>Have an issue with this deliverable?</span>
+              <button
+                type="button"
+                onClick={() => setShowDisputeForm(true)}
+                className="text-xs text-amber-400 hover:text-amber-300 hover:underline font-medium cursor-pointer"
+              >
+                Report a problem
+              </button>
+            </div>
+          )}
+        </div>
+
         {/* Security Footer Note */}
         <div className="pt-4 border-t border-gray-800/80 flex items-center justify-center gap-2 text-xs text-gray-500 text-center">
           <ShieldCheck className="w-4 h-4 text-emerald-400" />
           <span>Direct encrypted streaming via Cloudflare R2 private presigned URLs</span>
         </div>
+        <PublicFooter />
       </div>
     </main>
   );

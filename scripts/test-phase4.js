@@ -2,14 +2,28 @@ const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');
 
 const SUPABASE_URL = 'https://jcmqnrozbpduworrwcia.supabase.co';
-const SUPABASE_SERVICE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpjbXFucm96YnBkdXdvcnJ3Y2lhIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5MDMyNzUwMCwiZXhwIjoyMTA1OTAzNTAwfQ.PVNWtu6vJNQNXNsbEz8WRbNRM8I9EvvvAKF7zmkUbIU';
+const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
 const fs = require('fs');
-let WEBHOOK_SECRET = '2eff11885bf2bfa4f761f9b65a8c6ad5c192d8d0069cd5857c56dd19f0a3a2ab';
+let WEBHOOK_SECRET = process.env.RAZORPAY_WEBHOOK_SECRET;
+
+// Try to load from .env.local for convenience
 try {
   const envContent = fs.readFileSync('.env.local', 'utf8');
-  const match = envContent.match(/RAZORPAY_WEBHOOK_SECRET=([^\r\n]+)/);
-  if (match && match[1]) WEBHOOK_SECRET = match[1].trim();
+  const matchKey = envContent.match(/SUPABASE_SERVICE_ROLE_KEY=([^\r\n]+)/) || envContent.match(/SUPABASE_SERVICE_KEY=([^\r\n]+)/);
+  if (matchKey && matchKey[1]) SUPABASE_SERVICE_KEY = matchKey[1].trim();
+
+  const matchSecret = envContent.match(/RAZORPAY_WEBHOOK_SECRET=([^\r\n]+)/);
+  if (matchSecret && matchSecret[1]) WEBHOOK_SECRET = matchSecret[1].trim();
 } catch (e) {}
+
+if (!SUPABASE_SERVICE_KEY) {
+  console.error('SUPABASE_SERVICE_KEY missing. Set it in environment or .env.local');
+  process.exit(1);
+}
+if (!WEBHOOK_SECRET) {
+  console.error('RAZORPAY_WEBHOOK_SECRET missing. Set it in environment or .env.local');
+  process.exit(1);
+}
 const BASE_URL = 'http://localhost:3000';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);

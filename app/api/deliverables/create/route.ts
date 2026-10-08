@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { generateShareSlug } from '@/lib/slug';
+import { checkRateLimit } from '@/lib/rate-limit';
 
 export async function POST(request: Request) {
   try {
@@ -16,6 +17,12 @@ export async function POST(request: Request) {
 
     if (!userId) {
       return NextResponse.json({ error: 'Unauthorized. Please sign in again.' }, { status: 401 });
+    }
+
+    // Abuse prevention: Rate limit deliverable creation per user (15 per hour)
+    const rateCheck = checkRateLimit(`create_deliverable:${userId}`, 15, 60 * 60 * 1000);
+    if (!rateCheck.success) {
+      return NextResponse.json({ error: 'Rate limit exceeded. You can only create up to 15 deliverables per hour.' }, { status: 429 });
     }
 
     const body = await request.json();

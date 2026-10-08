@@ -2,12 +2,29 @@ import { notFound } from 'next/navigation';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getPresignedPreviewUrl } from '@/lib/r2';
 import PaywallClient from './PaywallClient';
-
 import { headers } from 'next/headers';
 import { checkRateLimit } from '@/lib/rate-limit';
+import type { Metadata } from 'next';
 
 interface PaywallPageProps {
   params: Promise<{ slug: string }>;
+}
+
+export async function generateMetadata({ params }: PaywallPageProps): Promise<Metadata> {
+  const { slug } = await params;
+  if (!slug) return { title: 'Deliverable Paywall — DeliverLock' };
+
+  const supabase = createAdminClient();
+  const { data: deliverable } = await supabase
+    .from('deliverables')
+    .select('title')
+    .eq('share_slug', slug)
+    .single();
+
+  return {
+    title: deliverable ? `${deliverable.title} — Secure Paywall | DeliverLock` : 'Deliverable Paywall — DeliverLock',
+    description: deliverable ? `Secure payment & download access for "${deliverable.title}"` : 'Payment-gated professional deliverables.',
+  };
 }
 
 export default async function PaywallPage({ params }: PaywallPageProps) {

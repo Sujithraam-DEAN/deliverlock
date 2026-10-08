@@ -11,9 +11,9 @@ import {
   AlertCircle,
   Lock,
   KeyRound,
-  Zap,
   Clock
 } from 'lucide-react';
+import PublicFooter from '@/components/PublicFooter';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -23,8 +23,6 @@ export default function LoginPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isConfigured, setIsConfigured] = useState<boolean>(true);
   const [cooldown, setCooldown] = useState<number>(0);
-  const [isRateLimited, setIsRateLimited] = useState<boolean>(false);
-  const [devLoginLoading, setDevLoginLoading] = useState(false);
 
   // 1. Check existing session and listen for automatic sign-in
   useEffect(() => {
@@ -70,7 +68,6 @@ export default function LoginPage() {
 
     setLoading(true);
     setErrorMsg(null);
-    setIsRateLimited(false);
 
     try {
       const supabase = createClient();
@@ -91,9 +88,8 @@ export default function LoginPage() {
       setCooldown(60);
     } catch (err: unknown) {
       const rawMessage = err instanceof Error ? err.message : String(err);
-      if (rawMessage.toLowerCase().includes('rate limit')) {
-        setIsRateLimited(true);
-        setErrorMsg('Supabase built-in email rate limit reached. Click "Instant Fast-Login" below to sign in immediately without waiting.');
+      if (rawMessage.toLowerCase().includes('rate limit') || rawMessage.toLowerCase().includes('email rate limit')) {
+        setErrorMsg('Supabase email rate limit reached (typically 3 emails per hour on free tier). Please wait a few minutes before requesting another magic link, or use your existing link.');
       } else if (rawMessage.toLowerCase().includes('failed to fetch')) {
         setErrorMsg('Failed to connect to Supabase. Please verify your connection.');
       } else {
@@ -104,60 +100,6 @@ export default function LoginPage() {
     }
   };
 
-  // Direct, reliable Fast Login (bypasses SMTP and establishes session via verified OTP)
-  const handleDevFastLogin = async () => {
-    if (!email || !email.includes('@')) {
-      setErrorMsg('Please enter your email above first.');
-      return;
-    }
-
-    setDevLoginLoading(true);
-    setErrorMsg(null);
-
-    try {
-      const supabase = createClient();
-
-      // 1. Get OTP from server admin API
-      const res = await fetch('/api/auth/dev-login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim() }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Fast sign-in failed');
-      }
-
-      if (data.otp) {
-        // 2. Verify OTP client-side directly — sets session cookies without external redirects
-        const { data: verifyData, error: verifyError } = await supabase.auth.verifyOtp({
-          email: email.trim(),
-          token: data.otp,
-          type: 'email',
-        });
-
-        if (verifyError) {
-          throw verifyError;
-        }
-
-        if (verifyData.session) {
-          router.replace('/dashboard');
-          router.refresh();
-          return;
-        }
-      }
-
-      if (data.actionLink) {
-        window.location.href = data.actionLink;
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Fast sign-in encountered an error.';
-      setErrorMsg(msg);
-    } finally {
-      setDevLoginLoading(false);
-    }
-  };
 
   return (
     <main className="min-h-screen flex items-center justify-center p-4">
@@ -211,17 +153,7 @@ export default function LoginPage() {
                 </p>
               )}
 
-              <div className="pt-2 space-y-2">
-                <button
-                  type="button"
-                  onClick={handleDevFastLogin}
-                  disabled={devLoginLoading}
-                  className="w-full py-2.5 px-4 rounded-xl bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/40 text-xs font-semibold text-indigo-200 flex items-center justify-center gap-2 transition-all cursor-pointer"
-                >
-                  <Zap className="w-3.5 h-3.5 text-indigo-400" />
-                  <span>{devLoginLoading ? 'Authorizing Session...' : 'Open Workspace Instantly (Fast-Login)'}</span>
-                </button>
-
+              <div className="pt-2">
                 <button
                   onClick={() => setSubmitted(false)}
                   className="text-xs text-gray-400 hover:text-white transition-colors underline pt-1 cursor-pointer block mx-auto"
@@ -246,17 +178,6 @@ export default function LoginPage() {
                     <span>{errorMsg}</span>
                   </div>
 
-                  {isRateLimited && (
-                    <button
-                      type="button"
-                      onClick={handleDevFastLogin}
-                      disabled={devLoginLoading}
-                      className="mt-1 py-2 px-3 rounded-lg bg-indigo-600 text-white font-medium text-xs flex items-center justify-center gap-1.5 hover:bg-indigo-500 transition-colors cursor-pointer"
-                    >
-                      <Zap className="w-3.5 h-3.5" />
-                      <span>{devLoginLoading ? 'Authorizing...' : 'Fast-Login Instantly (Bypass Rate Limit)'}</span>
-                    </button>
-                  )}
                 </div>
               )}
 
@@ -290,17 +211,6 @@ export default function LoginPage() {
                     </>
                   )}
                 </button>
-
-                {/* Instant Fast-Login button */}
-                <button
-                  type="button"
-                  onClick={handleDevFastLogin}
-                  disabled={devLoginLoading}
-                  className="w-full py-2.5 px-3 rounded-xl bg-gray-900 hover:bg-gray-800 border border-gray-800 text-xs font-semibold text-gray-200 hover:text-white flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                >
-                  <Zap className="w-3.5 h-3.5 text-amber-400" />
-                  <span>{devLoginLoading ? 'Authorizing Session...' : 'Instant Fast-Login'}</span>
-                </button>
               </div>
 
               <div className="flex items-center justify-center gap-2 text-xs text-gray-500 pt-2">
@@ -310,6 +220,7 @@ export default function LoginPage() {
             </form>
           )}
         </div>
+        <PublicFooter />
       </div>
     </main>
   );

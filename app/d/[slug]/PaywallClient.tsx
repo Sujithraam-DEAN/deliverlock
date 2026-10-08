@@ -19,6 +19,7 @@ import {
   Info,
   Mail
 } from 'lucide-react';
+import PublicFooter from '@/components/PublicFooter';
 
 interface PaywallClientProps {
   deliverable: {
@@ -568,6 +569,7 @@ export default function PaywallClient({ deliverable, freelancer }: PaywallClient
             )}
           </div>
         </div>
+        <PublicFooter />
       </div>
     </div>
   );

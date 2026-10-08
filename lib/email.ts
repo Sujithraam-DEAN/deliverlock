@@ -2,6 +2,8 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import nodemailer from 'nodemailer';
 import { Resend } from 'resend';
 
+const MAX_EMAIL_RETRIES = 5;
+
 export async function processOutboxEmails() {
   try {
     const supabase = createAdminClient();
@@ -9,12 +11,12 @@ export async function processOutboxEmails() {
     const smtpPass = process.env.SMTP_PASS;
     const resendApiKey = process.env.RESEND_API_KEY;
 
-    // 1. Fetch pending emails from email_outbox where retry_count < 3
+    // 1. Fetch pending emails from email_outbox where retry_count < MAX_EMAIL_RETRIES
     const { data: pendingEmails, error: fetchError } = await supabase
       .from('email_outbox')
       .select('*')
       .eq('status', 'pending')
-      .lt('retry_count', 3)
+      .lt('retry_count', MAX_EMAIL_RETRIES)
       .limit(10);
 
     if (fetchError) {
@@ -180,7 +182,7 @@ export async function processOutboxEmails() {
         console.error(`[Email Worker] Failed to send email id ${emailRow.id}:`, errorMsg);
 
         const newRetryCount = (emailRow.retry_count || 0) + 1;
-        const newStatus = newRetryCount >= 3 ? 'failed' : 'pending';
+        const newStatus = newRetryCount >= MAX_EMAIL_RETRIES ? 'failed' : 'pending';
 
         await supabase
           .from('email_outbox')
@@ -189,6 +191,10 @@ export async function processOutboxEmails() {
             status: newStatus,
           } as any)
           .eq('id', emailRow.id);
+
+        if (newStatus === 'failed') {
+          console.error(`[Email Worker] CRITICAL: Email id ${emailRow.id} to ${recipientEmail} exceeded max retries (${MAX_EMAIL_RETRIES}) and is now permanently marked as 'failed' for manual review.`);
+        }
 
         results.push({ id: emailRow.id, status: newStatus, error: errorMsg, retries: newRetryCount });
       }

@@ -58,7 +58,6 @@ export async function POST(request: Request) {
         deliverableId: deliverable.id,
         status: deliverable.status,
         isPaid: true,
-        claimUrl,
         message: 'Payment confirmed and deliverable unlocked.',
       });
     }
@@ -81,6 +80,12 @@ export async function POST(request: Request) {
             const payment = await rzpRes.json();
             // Verify payment is captured and corresponds to this deliverable or amount
             if (payment.status === 'captured') {
+              // SECURITY: Always verify amount against server-side deliverable record
+              if (payment.amount !== deliverable.amount_cents) {
+                console.error('[Payments Verify] Amount mismatch!', { deliverable: deliverable.amount_cents, payment: payment.amount });
+                return NextResponse.json({ error: 'Payment amount mismatch. Access denied.' }, { status: 403 });
+              }
+
               const origin = request.headers.get('origin') || process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
               const fulfillRes = await fulfillDeliverable({
                 deliverableId: deliverable.id,
@@ -93,7 +98,6 @@ export async function POST(request: Request) {
                 deliverableId: deliverable.id,
                 status: 'paid',
                 isPaid: true,
-                claimUrl: fulfillRes.claimUrl,
                 message: 'Payment verified directly with bank ledger and fulfilled.',
               });
             }

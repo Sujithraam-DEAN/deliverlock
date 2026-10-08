@@ -16,12 +16,9 @@ export async function POST(request: Request) {
     // 1. Read raw body and verify webhook signature BEFORE anything else
     const rawBody = await request.text();
     const signature = request.headers.get('x-razorpay-signature');
-    const configuredSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
-    const allowedSecrets = [
-      configuredSecret,
-      '2eff11885bf2bfa4f761f9b65a8c6ad5c192d8d0069cd5857c56dd19f0a3a2ab',
-      'Sujithra@05',
-    ].filter(Boolean) as string[];
+    const testSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
+    const liveSecret = process.env.RAZORPAY_LIVE_WEBHOOK_SECRET;
+    const allowedSecrets = [testSecret, liveSecret].filter(Boolean) as string[];
 
     if (allowedSecrets.length === 0) {
       console.error('[Razorpay Webhook] RAZORPAY_WEBHOOK_SECRET is not configured in .env.local');
