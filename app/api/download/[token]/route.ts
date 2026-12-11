@@ -1,7 +1,16 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { isSupabaseAvailable } from '@/lib/supabase/health';
 import { getPresignedDownloadUrl, extractOriginalFileName } from '@/lib/r2';
+import {
+  getLocalDownloadTokenByHash,
+  getLocalDownloadTokenByRaw,
+  updateLocalDownloadToken,
+  getLocalDeliverableById
+} from '@/lib/localStore';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(
   request: Request,
@@ -17,16 +26,33 @@ export async function GET(
     }
 
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-    const supabase = createAdminClient();
+    let tokenRecord: any = null;
+    const supabaseOnline = await isSupabaseAvailable();
 
-    // 1. Fetch token record
-    const { data: tokenRecord, error: tokenError } = await supabase
-      .from('download_tokens')
-      .select('*')
-      .eq('token_hash', tokenHash)
-      .single();
+    // 1. Fetch token record from Supabase when reachable
+    if (supabaseOnline) {
+      try {
+        const supabase = createAdminClient();
+        const { data, error } = await supabase
+          .from('download_tokens')
+          .select('*')
+          .eq('token_hash', tokenHash)
+          .maybeSingle();
 
-    if (tokenError || !tokenRecord) {
+        if (!error && data) {
+          tokenRecord = data;
+        }
+      } catch (err) {
+        console.warn('Database error fetching download token in API route:', err);
+      }
+    }
+
+    // Fallback to local store
+    if (!tokenRecord) {
+      tokenRecord = getLocalDownloadTokenByHash(tokenHash) || getLocalDownloadTokenByRaw(token);
+    }
+
+    if (!tokenRecord) {
       return NextResponse.json(
         { error: 'Invalid or unrecognized download token.' },
         { status: 404 }
@@ -36,10 +62,16 @@ export async function GET(
     // 2. Check Expiration
     const expiresAt = new Date(tokenRecord.expires_at);
     if (expiresAt < new Date()) {
-      await supabase
-        .from('download_tokens')
-        .update({ status: 'expired' })
-        .eq('id', tokenRecord.id);
+      updateLocalDownloadToken(tokenRecord.id || tokenHash, { status: 'expired' });
+      if (supabaseOnline) {
+        try {
+          const supabase = createAdminClient();
+          await supabase
+            .from('download_tokens')
+            .update({ status: 'expired' })
+            .eq('id', tokenRecord.id);
+        } catch {}
+      }
 
       return NextResponse.json(
         { error: 'This download link has expired (48-hour access window passed).' },
@@ -63,13 +95,27 @@ export async function GET(
     }
 
     // 4. Fetch Deliverable for raw master file key
-    const { data: deliverable, error: delError } = await supabase
-      .from('deliverables')
-      .select('*')
-      .eq('id', tokenRecord.deliverable_id)
-      .single();
+    let deliverable: any = null;
+    if (supabaseOnline) {
+      try {
+        const supabase = createAdminClient();
+        const { data, error: delError } = await supabase
+          .from('deliverables')
+          .select('*')
+          .eq('id', tokenRecord.deliverable_id)
+          .maybeSingle();
 
-    if (delError || !deliverable) {
+        if (!delError && data) {
+          deliverable = data;
+        }
+      } catch {}
+    }
+
+    if (!deliverable) {
+      deliverable = getLocalDeliverableById(tokenRecord.deliverable_id);
+    }
+
+    if (!deliverable) {
       return NextResponse.json({ error: 'Associated deliverable not found.' }, { status: 404 });
     }
 
@@ -87,27 +133,34 @@ export async function GET(
       updateData.status = 'revoked';
     }
 
-    await supabase
-      .from('download_tokens')
-      .update(updateData)
-      .eq('id', tokenRecord.id);
+    updateLocalDownloadToken(tokenRecord.id || tokenHash, updateData);
+    if (supabaseOnline) {
+      try {
+        const supabase = createAdminClient();
+        await supabase
+          .from('download_tokens')
+          .update(updateData)
+          .eq('id', tokenRecord.id);
+      } catch {}
+    }
 
     // 6. Generate Ephemeral Presigned GET URL to Private Cloudflare R2 Vault (60 min expiry)
-    // Pass original clean filename so R2 sets Content-Disposition: attachment
     const originalFilename = extractOriginalFileName(rawFileKey, deliverable.title);
     const downloadUrl = await getPresignedDownloadUrl(rawFileKey, originalFilename);
 
     if (wantsJson) {
       return NextResponse.json({
+        success: true,
         downloadUrl,
+        filename: originalFilename,
         downloadCount: newCount,
         maxDownloads: tokenRecord.max_downloads,
-        remainingDownloads: Math.max(0, tokenRecord.max_downloads - newCount),
+        expiresAt: tokenRecord.expires_at,
       });
     }
 
-    // Direct redirect to signed R2 stream
-    return NextResponse.redirect(downloadUrl);
+    // Otherwise directly redirect browser to initiate attachment download
+    return NextResponse.redirect(downloadUrl, 307);
   } catch (error: unknown) {
     console.error('Download execution error:', error);
     const message = error instanceof Error ? error.message : 'Internal Server Error';

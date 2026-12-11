@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { useRouter } from 'next/navigation';
 import { LogOut, User, Lock, Plus, Copy, Check, ExternalLink, RefreshCw, FileText, CheckCircle2, Clock, AlertTriangle } from 'lucide-react';
@@ -41,13 +41,16 @@ export default function DashboardClient({
     }
   }, []);
 
-  useEffect(() => {
-    fetchDeliverables();
-  }, [fetchDeliverables]);
-
   const handleSignOut = async () => {
-    const supabase = createClient();
-    await supabase.auth.signOut();
+    try {
+      const supabase = createClient();
+      await Promise.race([
+        supabase.auth.signOut(),
+        new Promise((resolve) => setTimeout(resolve, 1000)),
+      ]);
+    } catch {
+      // Ignore offline sign-out errors during bypass mode
+    }
     router.push('/login');
     router.refresh();
   };

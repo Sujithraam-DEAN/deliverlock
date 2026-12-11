@@ -55,6 +55,7 @@ export const ALLOWED_MIME_TYPES = new Set([
   'video/quicktime',
   'video/x-msvideo',
   'video/x-matroska',
+  'video/webm',
   'audio/mpeg',
   'audio/wav',
   'audio/flac',
@@ -133,3 +134,48 @@ export async function getPresignedPreviewUrl(fileKey: string): Promise<string> {
 
   return await getSignedUrl(r2Client, command, { expiresIn: 3600 });
 }
+
+/**
+ * Upload a file buffer directly to R2 bucket (raw or preview)
+ */
+export async function uploadToR2(
+  fileKey: string,
+  body: Buffer | Uint8Array | string,
+  contentType: string,
+  uploadType: 'preview' | 'master' = 'master'
+): Promise<void> {
+  const bucketName = uploadType === 'preview' ? R2_PREVIEW_BUCKET_NAME : R2_RAW_BUCKET_NAME;
+
+  const command = new PutObjectCommand({
+    Bucket: bucketName,
+    Key: fileKey,
+    Body: body,
+    ContentType: contentType,
+  });
+
+  await r2Client.send(command);
+}
+
+/**
+ * Download an object buffer from R2 bucket (raw or preview)
+ */
+export async function downloadFromR2(
+  fileKey: string,
+  bucketType: 'preview' | 'raw' = 'raw'
+): Promise<Buffer> {
+  const bucketName = bucketType === 'preview' ? R2_PREVIEW_BUCKET_NAME : R2_RAW_BUCKET_NAME;
+
+  const command = new GetObjectCommand({
+    Bucket: bucketName,
+    Key: fileKey,
+  });
+
+  const response = await r2Client.send(command);
+  if (!response.Body) {
+    throw new Error(`Empty response body from R2 storage for key: ${fileKey}`);
+  }
+
+  const byteArray = await response.Body.transformToByteArray();
+  return Buffer.from(byteArray);
+}
+

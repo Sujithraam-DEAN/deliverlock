@@ -1,10 +1,14 @@
 import { createAdminClient } from '@/lib/supabase/admin';
+import { isSupabaseAvailable } from '@/lib/supabase/health';
 import nodemailer from 'nodemailer';
 import { Resend } from 'resend';
 
 const MAX_EMAIL_RETRIES = 5;
 
 export async function processOutboxEmails() {
+  if (!(await isSupabaseAvailable())) {
+    return { message: 'Supabase unavailable; outbox skipped', processed: 0 };
+  }
   try {
     const supabase = createAdminClient();
     const smtpUser = process.env.SMTP_USER;
@@ -100,25 +104,33 @@ export async function processOutboxEmails() {
 
       try {
         // Priority 1: Gmail SMTP (Sends to ANY email address, zero domain required, 100% free)
-        if (smtpTransporter && smtpUser) {
-          const info = await smtpTransporter.sendMail({
-            from: `"DeliverLock" <${smtpUser.trim()}>`,
-            to: recipientEmail,
-            subject: emailSubject,
-            html: emailHtml,
-          });
+        let smtpSuccess = false;
+        const isPlaceholderSmtp = !smtpPass || smtpPass.trim() === 'abcdefghijklmnop' || smtpPass.includes('placeholder');
 
-          await supabase
-            .from('email_outbox')
-            .update({ status: 'sent' } as any)
-            .eq('id', emailRow.id);
+        if (smtpTransporter && smtpUser && !isPlaceholderSmtp) {
+          try {
+            const info = await smtpTransporter.sendMail({
+              from: `"DeliverLock" <${smtpUser.trim()}>`,
+              to: recipientEmail,
+              subject: emailSubject,
+              html: emailHtml,
+            });
 
-          results.push({ id: emailRow.id, status: 'sent', provider: 'gmail_smtp', messageId: info.messageId, recipient: recipientEmail });
-          continue;
+            await supabase
+              .from('email_outbox')
+              .update({ status: 'sent' } as any)
+              .eq('id', emailRow.id);
+
+            results.push({ id: emailRow.id, status: 'sent', provider: 'gmail_smtp', messageId: info.messageId, recipient: recipientEmail });
+            smtpSuccess = true;
+            continue;
+          } catch (smtpErr) {
+            console.warn('[Email Worker] SMTP delivery failed, falling back to Resend:', smtpErr instanceof Error ? smtpErr.message : smtpErr);
+          }
         }
 
         // Priority 2: Resend
-        if (resend) {
+        if (!smtpSuccess && resend) {
           const fromAddress = process.env.RESEND_FROM_EMAIL || 'DeliverLock <onboarding@resend.dev>';
           let sendResult = await resend.emails.send({
             from: fromAddress,

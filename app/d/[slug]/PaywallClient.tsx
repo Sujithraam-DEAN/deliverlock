@@ -298,20 +298,36 @@ export default function PaywallClient({ deliverable, freelancer }: PaywallClient
 
               <div className="relative rounded-xl overflow-hidden bg-black/60 border border-gray-800 min-h-[220px] flex items-center justify-center">
                 {isVideoPreview ? (
-                  <video
-                    src={deliverable.previewUrl}
-                    controls
-                    className="w-full max-h-[360px] object-contain rounded-lg"
-                  />
+                  <div className="relative w-full flex items-center justify-center">
+                    <video
+                      src={deliverable.previewUrl}
+                      controls
+                      controlsList="nodownload"
+                      onContextMenu={(e) => e.preventDefault()}
+                      className="w-full max-h-[360px] object-contain rounded-lg"
+                    />
+                    <div className="absolute top-3 right-3 pointer-events-none px-2.5 py-1 rounded-md bg-black/75 backdrop-blur-md border border-amber-500/30 text-[10px] font-mono text-amber-300 font-bold uppercase tracking-wider flex items-center gap-1.5 shadow-lg">
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                      <span>Low-Res Watermarked Preview</span>
+                    </div>
+                  </div>
                 ) : isImagePreview ? (
-                  <div className="relative w-full flex items-center justify-center p-2">
+                  <div
+                    className="relative w-full flex items-center justify-center p-2 select-none"
+                    onContextMenu={(e) => e.preventDefault()}
+                  >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={deliverable.previewUrl}
                       alt="Sample Preview"
+                      draggable={false}
                       className="max-h-[360px] w-auto object-contain rounded-lg shadow-lg"
                     />
-                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-25 select-none">
+                    <div className="absolute top-3 right-3 pointer-events-none px-2.5 py-1 rounded-md bg-black/75 backdrop-blur-md border border-amber-500/30 text-[10px] font-mono text-amber-300 font-bold uppercase tracking-wider flex items-center gap-1.5 shadow-lg">
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                      <span>Low-Res Watermarked Preview</span>
+                    </div>
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-20 select-none">
                       <span className="text-3xl font-black text-white/50 rotate-[-25deg] tracking-widest uppercase">
                         PREVIEW SAMPLE
                       </span>
@@ -337,7 +353,26 @@ export default function PaywallClient({ deliverable, freelancer }: PaywallClient
                 )}
               </div>
             </div>
-          ) : null}
+          ) : (
+            <div className="glass-card rounded-2xl p-5 border border-gray-800 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-gray-300 flex items-center gap-1.5">
+                  <Eye className="w-4 h-4 text-indigo-400" />
+                  <span>Deliverable Preview</span>
+                </span>
+                <span className="text-[10px] text-indigo-400 bg-indigo-500/10 px-2 py-0.5 rounded-md border border-indigo-500/20 font-medium">
+                  Vault Locked
+                </span>
+              </div>
+              <div className="p-6 rounded-xl bg-gray-950/70 border border-gray-800/80 text-center space-y-2">
+                <Lock className="w-8 h-8 text-indigo-400 mx-auto" />
+                <p className="text-xs font-semibold text-white">Full Deliverable Locked in Cloud Vault</p>
+                <p className="text-[11px] text-gray-400 max-w-sm mx-auto">
+                  Original high-resolution file is encrypted. Complete payment below to unlock and receive immediate master download access.
+                </p>
+              </div>
+            </div>
+          )}
 
           {/* Locked Raw Master Card */}
           <div className="glass-card rounded-2xl p-5 border border-indigo-500/30 relative overflow-hidden">

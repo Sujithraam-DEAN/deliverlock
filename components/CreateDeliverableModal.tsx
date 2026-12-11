@@ -12,8 +12,10 @@ import {
   Copy,
   Check,
   AlertCircle,
-  Eye,
-  ShieldAlert
+  ShieldCheck,
+  Sparkles,
+  RefreshCw,
+  Film
 } from 'lucide-react';
 import { MAX_FILE_SIZE_BYTES } from '@/lib/r2';
 
@@ -28,21 +30,19 @@ export default function CreateDeliverableModal({ isOpen, onClose, onSuccess }: C
   const [amountInr, setAmountInr] = useState('');
   const [clientEmail, setClientEmail] = useState('');
 
-  // Files
-  const [previewFile, setPreviewFile] = useState<File | null>(null);
+  // Single Raw Deliverable Master file (no manual preview selection)
   const [masterFile, setMasterFile] = useState<File | null>(null);
 
-  // Upload status
+  // Upload & Server Processing status
   const [uploading, setUploading] = useState(false);
-  const [previewProgress, setPreviewProgress] = useState<number>(0);
-  const [masterProgress, setMasterProgress] = useState<number>(0);
+  const [uploadStage, setUploadStage] = useState<'uploading' | 'processing' | 'saving' | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number>(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Success state
   const [createdSlug, setCreatedSlug] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const previewInputRef = useRef<HTMLInputElement>(null);
   const masterInputRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
@@ -54,53 +54,59 @@ export default function CreateDeliverableModal({ isOpen, onClose, onSuccess }: C
     return null;
   };
 
-  const uploadFileToR2 = async (file: File, uploadType: 'preview' | 'master', setProgress: (p: number) => void): Promise<string> => {
-    // 1. Get Presigned URL
-    const presignedRes = await fetch('/api/upload/presigned-url', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        filename: file.name,
-        contentType: file.type || 'application/octet-stream',
-        fileSize: file.size,
-        uploadType,
-      }),
-    });
-
-    const presignedData = await presignedRes.json();
-    if (!presignedRes.ok) {
-      throw new Error(presignedData.error || `Failed to get presigned upload URL for ${uploadType} file.`);
+  const handleMasterFileSelect = (file: File) => {
+    const err = validateFile(file);
+    if (err) {
+      setErrorMsg(err);
+      return;
     }
 
-    const { uploadUrl, fileKey } = presignedData;
+    setErrorMsg(null);
+    setMasterFile(file);
+  };
 
-    // 2. Direct PUT upload to Cloudflare R2 with progress tracking
+  const uploadRawFileToServer = async (
+    file: File
+  ): Promise<{ masterFileKey: string; previewFileKey: string | null }> => {
     return new Promise((resolve, reject) => {
+      const formData = new FormData();
+      formData.append('file', file);
+
       const xhr = new XMLHttpRequest();
-      xhr.open('PUT', uploadUrl, true);
-      xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+      xhr.open('POST', '/api/upload', true);
 
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) {
           const percent = Math.round((e.loaded / e.total) * 100);
-          setProgress(percent);
+          setUploadProgress(percent);
+          if (percent >= 100) {
+            setUploadStage('processing');
+          }
         }
       };
 
       xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          setProgress(100);
-          resolve(fileKey);
-        } else {
-          reject(new Error(`Failed to upload ${file.name} to R2 (HTTP ${xhr.status})`));
+        try {
+          const data = JSON.parse(xhr.responseText);
+          if (xhr.status >= 200 && xhr.status < 300 && data.success) {
+            setUploadProgress(100);
+            resolve({
+              masterFileKey: data.masterFileKey,
+              previewFileKey: data.previewFileKey || null,
+            });
+          } else {
+            reject(new Error(data.error || `Upload failed (HTTP ${xhr.status})`));
+          }
+        } catch {
+          reject(new Error(`Server error processing video upload (HTTP ${xhr.status})`));
         }
       };
 
       xhr.onerror = () => {
-        reject(new Error(`Network error while uploading ${file.name} to storage.`));
+        reject(new Error(`Network error while uploading ${file.name}. Please check your connection.`));
       };
 
-      xhr.send(file);
+      xhr.send(formData);
     });
   };
 
@@ -119,38 +125,20 @@ export default function CreateDeliverableModal({ isOpen, onClose, onSuccess }: C
     }
 
     if (!masterFile) {
-      setErrorMsg('Raw master file is required for payment gating.');
+      setErrorMsg('Original raw deliverable file is required.');
       return;
-    }
-
-    const masterErr = validateFile(masterFile);
-    if (masterErr) {
-      setErrorMsg(masterErr);
-      return;
-    }
-
-    if (previewFile) {
-      const previewErr = validateFile(previewFile);
-      if (previewErr) {
-        setErrorMsg(previewErr);
-        return;
-      }
     }
 
     setUploading(true);
+    setUploadStage('uploading');
+    setUploadProgress(0);
 
     try {
-      let previewFileKey: string | null = null;
+      // 1. Upload single raw file to server (server intercepts, vaults raw, & runs automated FFmpeg watermarking)
+      const uploadResult = await uploadRawFileToServer(masterFile);
 
-      // Upload Preview file if provided
-      if (previewFile) {
-        previewFileKey = await uploadFileToR2(previewFile, 'preview', setPreviewProgress);
-      }
-
-      // Upload Master file
-      const masterFileKey = await uploadFileToR2(masterFile, 'master', setMasterProgress);
-
-      // Create Deliverable row in Supabase
+      // 2. Create Deliverable record in Supabase
+      setUploadStage('saving');
       const createRes = await fetch('/api/deliverables/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -158,8 +146,8 @@ export default function CreateDeliverableModal({ isOpen, onClose, onSuccess }: C
           title,
           amountInr,
           clientEmail: clientEmail.trim() || undefined,
-          previewFileKey,
-          masterFileKey,
+          masterFileKey: uploadResult.masterFileKey,
+          previewFileKey: uploadResult.previewFileKey,
         }),
       });
 
@@ -175,6 +163,7 @@ export default function CreateDeliverableModal({ isOpen, onClose, onSuccess }: C
       setErrorMsg(msg);
     } finally {
       setUploading(false);
+      setUploadStage(null);
     }
   };
 
@@ -192,18 +181,18 @@ export default function CreateDeliverableModal({ isOpen, onClose, onSuccess }: C
     setTitle('');
     setAmountInr('');
     setClientEmail('');
-    setPreviewFile(null);
     setMasterFile(null);
     setCreatedSlug(null);
     setErrorMsg(null);
-    setPreviewProgress(0);
-    setMasterProgress(0);
+    setUploadProgress(0);
+    setUploadStage(null);
+    setUploading(false);
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fadeIn">
-      <div className="glass-card w-full max-w-xl rounded-2xl p-6 md:p-8 relative shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fadeIn">
+      <div className="glass-card w-full max-w-xl rounded-2xl p-6 md:p-8 relative shadow-2xl overflow-hidden max-h-[92vh] flex flex-col border border-gray-800">
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-gray-800">
           <div className="flex items-center gap-3">
@@ -212,7 +201,7 @@ export default function CreateDeliverableModal({ isOpen, onClose, onSuccess }: C
             </div>
             <div>
               <h2 className="text-lg font-bold text-white">Create New Deliverable</h2>
-              <p className="text-xs text-gray-400">Lock files behind a Razorpay payment gate</p>
+              <p className="text-xs text-gray-400">Automatic 720p watermarking & vault protection</p>
             </div>
           </div>
           <button
@@ -234,7 +223,7 @@ export default function CreateDeliverableModal({ isOpen, onClose, onSuccess }: C
               <div>
                 <h3 className="text-xl font-bold text-white">Deliverable Locked & Ready!</h3>
                 <p className="text-xs text-gray-300 mt-1">
-                  Share this link with your client. Raw master files are locked until payment is verified.
+                  Share this paywall link with your client. Only the automatically watermarked 720p preview is accessible until payment is verified.
                 </p>
               </div>
 
@@ -250,7 +239,7 @@ export default function CreateDeliverableModal({ isOpen, onClose, onSuccess }: C
                   />
                   <button
                     onClick={copyToClipboard}
-                    className="gradient-btn px-4 py-2 rounded-lg text-xs font-medium text-white shrink-0 flex items-center gap-1.5 cursor-pointer"
+                    className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors shrink-0"
                   >
                     {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>{copied ? 'Copied' : 'Copy'}</span>
@@ -258,18 +247,26 @@ export default function CreateDeliverableModal({ isOpen, onClose, onSuccess }: C
                 </div>
               </div>
 
-              <div className="pt-4 flex items-center justify-end gap-3">
-                <button
-                  onClick={handleResetAndClose}
-                  className="px-5 py-2.5 rounded-xl bg-gray-800 text-white text-xs font-medium hover:bg-gray-700 transition-colors cursor-pointer"
-                >
-                  Done
-                </button>
+              <div className="p-3.5 rounded-xl bg-indigo-950/40 border border-indigo-500/20 text-xs text-indigo-300 text-left space-y-1">
+                <div className="flex items-center gap-1.5 font-semibold text-white">
+                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                  <span>Automated Protection Active</span>
+                </div>
+                <p className="text-gray-400 text-[11px] leading-relaxed">
+                  Your raw master deliverable is securely vaulted in private storage. The platform automatically generated a protected 720p watermarked version with the original audio for client inspection. The raw high-resolution master unlocks immediately upon confirmed payment.
+                </p>
               </div>
+
+              <button
+                onClick={handleResetAndClose}
+                className="w-full py-2.5 rounded-xl bg-gray-800 hover:bg-gray-700 text-xs font-semibold text-white transition-colors"
+              >
+                Close & View Deliverables
+              </button>
             </div>
           ) : (
             /* Form View */
-            <form onSubmit={handleSubmit} className="space-y-5">
+            <form onSubmit={handleSubmit} className="space-y-4">
               {errorMsg && (
                 <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
@@ -277,45 +274,48 @@ export default function CreateDeliverableModal({ isOpen, onClose, onSuccess }: C
                 </div>
               )}
 
-              {/* Title & Amount */}
+              {/* Title & Amount Grid */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-gray-300 flex items-center gap-1">
+                <div>
+                  <label className="text-xs font-medium text-gray-300 mb-1.5 flex items-center gap-1.5">
                     <FileText className="w-3.5 h-3.5 text-indigo-400" />
-                    <span>Title *</span>
+                    <span>Deliverable Title *</span>
                   </label>
                   <input
                     type="text"
                     required
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="e.g. Website Redesign Master Assets"
+                    placeholder="e.g. 10s Promo Video Final Master"
                     className="w-full bg-gray-900/90 border border-gray-700/60 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-indigo-500 transition-all"
                   />
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-gray-300 flex items-center gap-1">
-                    <IndianRupee className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Amount (INR) *</span>
+                <div>
+                  <label className="text-xs font-medium text-gray-300 mb-1.5 flex items-center gap-1.5">
+                    <IndianRupee className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>Price (INR) *</span>
                   </label>
-                  <input
-                    type="number"
-                    required
-                    min="1"
-                    step="any"
-                    value={amountInr}
-                    onChange={(e) => setAmountInr(e.target.value)}
-                    placeholder="e.g. 2500"
-                    className="w-full bg-gray-900/90 border border-gray-700/60 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-indigo-500 transition-all"
-                  />
+                  <div className="relative">
+                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 text-sm font-semibold">₹</span>
+                    <input
+                      type="number"
+                      required
+                      min="1"
+                      step="any"
+                      value={amountInr}
+                      onChange={(e) => setAmountInr(e.target.value)}
+                      placeholder="2500"
+                      className="w-full bg-gray-900/90 border border-gray-700/60 rounded-xl pl-8 pr-3.5 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-indigo-500 transition-all font-mono"
+                    />
+                  </div>
                 </div>
               </div>
 
               {/* Client Email */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-gray-300 flex items-center gap-1">
-                  <Mail className="w-3.5 h-3.5 text-purple-400" />
+              <div>
+                <label className="text-xs font-medium text-gray-300 mb-1.5 flex items-center gap-1.5">
+                  <Mail className="w-3.5 h-3.5 text-indigo-400" />
                   <span>Client Email (Optional)</span>
                 </label>
                 <input
@@ -327,117 +327,121 @@ export default function CreateDeliverableModal({ isOpen, onClose, onSuccess }: C
                 />
               </div>
 
-              {/* Dual File Upload Section */}
-              <div className="space-y-4 pt-2">
+              {/* Single Raw File Upload Zone (No preview file input needed) */}
+              <div className="space-y-3 pt-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-white tracking-wide uppercase">Dual File Upload</span>
+                  <span className="text-xs font-semibold text-white tracking-wide uppercase">
+                    Raw Deliverable Video / File
+                  </span>
                   <span className="text-[11px] text-gray-400 flex items-center gap-1">
-                    <ShieldAlert className="w-3 h-3 text-amber-400" />
-                    <span>Max 2GB per file</span>
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                    <span className="text-emerald-300">Auto FFmpeg 720p Watermarking</span>
                   </span>
                 </div>
 
-                {/* 1. Preview File Upload (Optional) */}
-                <div className="p-4 rounded-xl bg-gray-900/60 border border-dashed border-gray-700 hover:border-gray-500 transition-colors">
-                  <div className="flex items-center justify-between">
+                <input
+                  ref={masterInputRef}
+                  type="file"
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files?.[0]) {
+                      handleMasterFileSelect(e.target.files[0]);
+                    }
+                  }}
+                />
+
+                {!masterFile ? (
+                  /* Drag & Drop Upload Zone */
+                  <div
+                    onClick={() => masterInputRef.current?.click()}
+                    className="p-6 rounded-2xl bg-gray-900/40 border-2 border-dashed border-indigo-500/30 hover:border-indigo-400 hover:bg-gray-900/70 transition-all cursor-pointer text-center space-y-3 group"
+                  >
+                    <div className="w-12 h-12 rounded-xl bg-indigo-600/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center mx-auto group-hover:scale-105 transition-transform">
+                      <UploadCloud className="w-6 h-6" />
+                    </div>
                     <div>
-                      <p className="text-xs font-medium text-white flex items-center gap-1.5">
-                        <Eye className="w-3.5 h-3.5 text-indigo-400" />
-                        <span>Preview File (Optional)</span>
+                      <p className="text-sm font-semibold text-white">
+                        Click to select your Raw Deliverable File
                       </p>
-                      <p className="text-[11px] text-gray-400 mt-0.5">
-                        Low-res, watermarked sample, or PDF preview visible on paywall page.
+                      <p className="text-xs text-gray-400 mt-1">
+                        Upload raw video (MP4, MOV, MKV, WebM) or project asset (Max 2GB).
                       </p>
                     </div>
-
-                    <input
-                      ref={previewInputRef}
-                      type="file"
-                      className="hidden"
-                      onChange={(e) => {
-                        if (e.target.files?.[0]) setPreviewFile(e.target.files[0]);
-                      }}
-                    />
-
-                    <button
-                      type="button"
-                      onClick={() => previewInputRef.current?.click()}
-                      className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-xs font-medium text-gray-200 rounded-lg transition-colors cursor-pointer"
-                    >
-                      {previewFile ? 'Change File' : 'Select Preview'}
-                    </button>
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">
+                      <Sparkles className="w-3 h-3 text-indigo-400" />
+                      <span>Zero manual prep: System automatically downscales to 720p & bakes watermark</span>
+                    </div>
                   </div>
-
-                  {previewFile && (
-                    <div className="mt-3 p-2 bg-gray-950/80 rounded-lg border border-gray-800 flex items-center justify-between text-xs">
-                      <span className="text-gray-300 truncate max-w-xs">{previewFile.name}</span>
-                      <span className="text-gray-500 font-mono">({(previewFile.size / (1024 * 1024)).toFixed(2)} MB)</span>
-                    </div>
-                  )}
-
-                  {uploading && previewFile && previewProgress > 0 && (
-                    <div className="mt-2 space-y-1">
-                      <div className="flex justify-between text-[10px] text-gray-400">
-                        <span>Uploading preview to R2...</span>
-                        <span>{previewProgress}%</span>
+                ) : (
+                  /* Master File Selected View */
+                  <div className="p-4 rounded-xl bg-gray-900/80 border border-indigo-500/30 space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                          <Film className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-white truncate max-w-xs">{masterFile.name}</p>
+                          <p className="text-[11px] text-gray-400 font-mono">
+                            Raw Master: {(masterFile.size / (1024 * 1024)).toFixed(2)} MB • Auto-protection enabled
+                          </p>
+                        </div>
                       </div>
-                      <div className="w-full bg-gray-800 rounded-full h-1.5 overflow-hidden">
-                        <div className="bg-indigo-500 h-1.5 transition-all duration-300" style={{ width: `${previewProgress}%` }} />
+
+                      <button
+                        type="button"
+                        onClick={() => masterInputRef.current?.click()}
+                        disabled={uploading}
+                        className="px-2.5 py-1.5 bg-gray-800 hover:bg-gray-700 text-xs font-medium text-gray-300 rounded-lg transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                      >
+                        Change File
+                      </button>
+                    </div>
+
+                    {/* Progress indicators during upload & background processing */}
+                    {uploading && (
+                      <div className="space-y-2 pt-2 border-t border-gray-800">
+                        {uploadStage === 'uploading' && (
+                          <div className="space-y-1">
+                            <div className="flex justify-between text-[11px] text-indigo-300 font-medium">
+                              <span className="flex items-center gap-1.5">
+                                <UploadCloud className="w-3.5 h-3.5 text-indigo-400 animate-pulse" />
+                                <span>Uploading raw file to server & vault...</span>
+                              </span>
+                              <span className="font-mono">{uploadProgress}%</span>
+                            </div>
+                            <div className="w-full bg-gray-800 rounded-full h-1.5 overflow-hidden">
+                              <div
+                                className="bg-indigo-500 h-1.5 transition-all duration-200"
+                                style={{ width: `${uploadProgress}%` }}
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {uploadStage === 'processing' && (
+                          <div className="p-3 rounded-lg bg-indigo-950/50 border border-indigo-500/30 space-y-1.5 animate-pulse">
+                            <div className="flex items-center justify-between text-xs text-indigo-200 font-medium">
+                              <span className="flex items-center gap-2">
+                                <RefreshCw className="w-3.5 h-3.5 text-indigo-400 animate-spin" />
+                                <span>Running FFmpeg 720p watermarking pipeline...</span>
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-gray-400">
+                              Downscaling resolution to 720p, overlaying watermark badge, and preserving audio track.
+                            </p>
+                          </div>
+                        )}
+
+                        {uploadStage === 'saving' && (
+                          <p className="text-xs text-indigo-300 animate-pulse text-center py-1">
+                            Saving deliverable record & finalizing secure paywall link...
+                          </p>
+                        )}
                       </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* 2. Raw Master File Upload (Required) */}
-                <div className="p-4 rounded-xl bg-gray-900/60 border border-dashed border-indigo-500/40 hover:border-indigo-400 transition-colors">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-white flex items-center gap-1.5">
-                        <Lock className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>Raw Master File (Required) *</span>
-                      </p>
-                      <p className="text-[11px] text-gray-400 mt-0.5">
-                        Locked original high-res assets stored in private R2 bucket.
-                      </p>
-                    </div>
-
-                    <input
-                      ref={masterInputRef}
-                      type="file"
-                      className="hidden"
-                      onChange={(e) => {
-                        if (e.target.files?.[0]) setMasterFile(e.target.files[0]);
-                      }}
-                    />
-
-                    <button
-                      type="button"
-                      onClick={() => masterInputRef.current?.click()}
-                      className="px-3.5 py-1.5 gradient-btn text-xs font-medium text-white rounded-lg transition-colors cursor-pointer"
-                    >
-                      {masterFile ? 'Change Master' : 'Select Master'}
-                    </button>
+                    )}
                   </div>
-
-                  {masterFile && (
-                    <div className="mt-3 p-2 bg-gray-950/80 rounded-lg border border-indigo-500/30 flex items-center justify-between text-xs">
-                      <span className="text-indigo-300 font-medium truncate max-w-xs">{masterFile.name}</span>
-                      <span className="text-gray-400 font-mono">({(masterFile.size / (1024 * 1024)).toFixed(2)} MB)</span>
-                    </div>
-                  )}
-
-                  {uploading && masterFile && masterProgress > 0 && (
-                    <div className="mt-2 space-y-1">
-                      <div className="flex justify-between text-[10px] text-gray-400">
-                        <span>Uploading raw master to private R2...</span>
-                        <span>{masterProgress}%</span>
-                      </div>
-                      <div className="w-full bg-gray-800 rounded-full h-1.5 overflow-hidden">
-                        <div className="bg-emerald-500 h-1.5 transition-all duration-300" style={{ width: `${masterProgress}%` }} />
-                      </div>
-                    </div>
-                  )}
-                </div>
+                )}
               </div>
 
               {/* Action Buttons */}
@@ -452,13 +456,13 @@ export default function CreateDeliverableModal({ isOpen, onClose, onSuccess }: C
                 </button>
                 <button
                   type="submit"
-                  disabled={uploading}
+                  disabled={uploading || !masterFile}
                   className="gradient-btn px-5 py-2.5 rounded-xl text-xs font-semibold text-white flex items-center gap-2 disabled:opacity-50 cursor-pointer"
                 >
                   {uploading ? (
                     <>
                       <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                      <span>Uploading to R2...</span>
+                      <span>{uploadStage === 'processing' ? 'Watermarking Video...' : 'Locking & Uploading...'}</span>
                     </>
                   ) : (
                     <>

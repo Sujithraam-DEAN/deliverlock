@@ -1,29 +1,49 @@
+import { cache } from 'react';
 import { notFound } from 'next/navigation';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { isSupabaseAvailable } from '@/lib/supabase/health';
 import { getPresignedPreviewUrl } from '@/lib/r2';
 import PaywallClient from './PaywallClient';
 import { headers } from 'next/headers';
 import { checkRateLimit } from '@/lib/rate-limit';
 import type { Metadata } from 'next';
+import { getLocalDeliverableBySlug } from '@/lib/localStore';
 
 interface PaywallPageProps {
   params: Promise<{ slug: string }>;
 }
 
+const getDeliverableBySlug = cache(async (slug: string): Promise<any | null> => {
+  if (await isSupabaseAvailable()) {
+    try {
+      const supabase = createAdminClient();
+      const { data, error } = await supabase
+        .from('deliverables')
+        .select('*, profiles(email, full_name)')
+        .eq('share_slug', slug)
+        .maybeSingle();
+
+      if (!error && data) {
+        return data;
+      }
+    } catch (dbErr) {
+      console.warn('Database query for paywall slug failed:', dbErr);
+    }
+  }
+
+  return getLocalDeliverableBySlug(slug);
+});
+
 export async function generateMetadata({ params }: PaywallPageProps): Promise<Metadata> {
   const { slug } = await params;
   if (!slug) return { title: 'Deliverable Paywall — DeliverLock' };
 
-  const supabase = createAdminClient();
-  const { data: deliverable } = await supabase
-    .from('deliverables')
-    .select('title')
-    .eq('share_slug', slug)
-    .single();
+  const deliverable = await getDeliverableBySlug(slug);
+  const title = deliverable?.title;
 
   return {
-    title: deliverable ? `${deliverable.title} — Secure Paywall | DeliverLock` : 'Deliverable Paywall — DeliverLock',
-    description: deliverable ? `Secure payment & download access for "${deliverable.title}"` : 'Payment-gated professional deliverables.',
+    title: title ? `${title} — Secure Paywall | DeliverLock` : 'Deliverable Paywall — DeliverLock',
+    description: title ? `Secure payment & download access for "${title}"` : 'Payment-gated professional deliverables.',
   };
 }
 
@@ -49,23 +69,16 @@ export default async function PaywallPage({ params }: PaywallPageProps) {
     );
   }
 
-  const supabase = createAdminClient();
+  const deliverable = await getDeliverableBySlug(slug);
 
-  // 1. Single joined query: Fetch deliverable + freelancer profile in a single round-trip
-  const { data: deliverable, error } = await supabase
-    .from('deliverables')
-    .select('*, profiles(email, full_name)')
-    .eq('share_slug', slug)
-    .single();
-
-  if (error || !deliverable) {
+  if (!deliverable) {
     notFound();
   }
 
   // 2. Extract Freelancer profile info
   const profile = deliverable.profiles as { email?: string; full_name?: string | null } | null;
   const freelancerName = profile?.full_name || profile?.email?.split('@')[0] || 'Verified Freelancer';
-  const freelancerEmail = profile?.email || '';
+  const freelancerEmail = profile?.email || 'freelancer@deliverlock.com';
 
   // 3. Generate presigned URL for preview file if exists
   let previewUrl: string | null = null;

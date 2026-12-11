@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { isSupabaseAvailable } from '@/lib/supabase/health';
 import Razorpay from 'razorpay';
 
 export async function POST(request: Request) {
@@ -15,16 +16,29 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'A valid client email is required to receive download access.' }, { status: 400 });
     }
 
-    const supabase = createAdminClient();
+    let deliverable: any = null;
+    if (await isSupabaseAvailable()) {
+      try {
+        const supabase = createAdminClient();
+        const { data, error } = await supabase
+          .from('deliverables')
+          .select('*')
+          .eq('id', deliverableId)
+          .maybeSingle();
+        if (!error && data) {
+          deliverable = data;
+        }
+      } catch (dbErr) {
+        console.warn('Database error fetching deliverable for order creation:', dbErr);
+      }
+    }
 
-    // Fetch deliverable
-    const { data: deliverable, error: deliverableError } = await supabase
-      .from('deliverables')
-      .select('*')
-      .eq('id', deliverableId)
-      .single();
+    if (!deliverable) {
+      const { getLocalDeliverableById } = await import('@/lib/localStore');
+      deliverable = getLocalDeliverableById(deliverableId);
+    }
 
-    if (deliverableError || !deliverable) {
+    if (!deliverable) {
       return NextResponse.json({ error: 'Deliverable not found' }, { status: 404 });
     }
 

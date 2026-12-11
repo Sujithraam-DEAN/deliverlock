@@ -1,8 +1,16 @@
 import crypto from 'crypto';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { isSupabaseAvailable } from '@/lib/supabase/health';
 import DownloadClient from './DownloadClient';
-import { AlertCircle, Lock, ShieldAlert } from 'lucide-react';
+import { ShieldAlert } from 'lucide-react';
 import Link from 'next/link';
+import {
+  getLocalDownloadTokenByHash,
+  getLocalDownloadTokenByRaw,
+  getLocalDeliverableById
+} from '@/lib/localStore';
+
+export const dynamic = 'force-dynamic';
 
 interface DownloadPageProps {
   params: Promise<{ token: string }>;
@@ -16,30 +24,61 @@ export default async function DownloadPage({ params }: DownloadPageProps) {
   }
 
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-  const supabase = createAdminClient();
+  let tokenRecord: any = null;
+  const supabaseOnline = await isSupabaseAvailable();
 
-  // Fetch token record
-  const { data: tokenRecord, error: tokenError } = await supabase
-    .from('download_tokens')
-    .select('*')
-    .eq('token_hash', tokenHash)
-    .single();
+  // 1. Try fetching token from Supabase when reachable
+  if (supabaseOnline) {
+    try {
+      const supabase = createAdminClient();
+      const { data, error } = await supabase
+        .from('download_tokens')
+        .select('*')
+        .eq('token_hash', tokenHash)
+        .maybeSingle();
 
-  if (tokenError || !tokenRecord) {
+      if (!error && data) {
+        tokenRecord = data;
+      }
+    } catch (err) {
+      console.warn('Database error fetching download token:', err);
+    }
+  }
+
+  // Fallback to localStore
+  if (!tokenRecord) {
+    tokenRecord = getLocalDownloadTokenByHash(tokenHash) || getLocalDownloadTokenByRaw(token);
+  }
+
+  if (!tokenRecord) {
     return renderErrorScreen(
       'Token Not Found',
       'The requested download token is invalid or has expired. Please verify your link or contact the freelancer.'
     );
   }
 
-  // Fetch deliverable
-  const { data: deliverable, error: delError } = await supabase
-    .from('deliverables')
-    .select('*')
-    .eq('id', tokenRecord.deliverable_id)
-    .single();
+  // 2. Fetch deliverable
+  let deliverable: any = null;
+  if (supabaseOnline) {
+    try {
+      const supabase = createAdminClient();
+      const { data, error: delError } = await supabase
+        .from('deliverables')
+        .select('*')
+        .eq('id', tokenRecord.deliverable_id)
+        .maybeSingle();
 
-  if (delError || !deliverable) {
+      if (!delError && data) {
+        deliverable = data;
+      }
+    } catch {}
+  }
+
+  if (!deliverable) {
+    deliverable = getLocalDeliverableById(tokenRecord.deliverable_id);
+  }
+
+  if (!deliverable) {
     return renderErrorScreen(
       'Deliverable Unavailable',
       'The deliverable linked to this download token could not be found.'

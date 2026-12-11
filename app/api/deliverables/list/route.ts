@@ -1,42 +1,49 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { getAuthenticatedOrBypassUser } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { isSupabaseAvailable } from '@/lib/supabase/health';
+import { getLocalDeliverablesByUser, LocalDeliverable } from '@/lib/localStore';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    let userId = user?.id;
+    const { id: userId } = await getAuthenticatedOrBypassUser();
+    let deliverables: LocalDeliverable[] = [];
 
-    if (!userId) {
-      const { data: { session } } = await supabase.auth.getSession();
-      userId = session?.user?.id;
+    if (await isSupabaseAvailable()) {
+      try {
+        const adminSupabase = createAdminClient();
+        const { data: profile, error: profileErr } = await adminSupabase
+          .from('profiles')
+          .select('id')
+          .or(`id.eq.${userId},auth_user_id.eq.${userId}`)
+          .limit(1)
+          .maybeSingle();
+
+        if (!profileErr) {
+          const profileId = profile?.id || userId;
+          const { data, error } = await adminSupabase
+            .from('deliverables')
+            .select('*')
+            .or(`user_id.eq.${profileId},user_id.eq.${userId}`)
+            .order('created_at', { ascending: false });
+
+          if (!error && data) {
+            deliverables = data as LocalDeliverable[];
+          }
+        }
+      } catch (dbErr) {
+        console.warn('Database query failed in deliverables list, using local store:', dbErr);
+      }
     }
 
-    if (!userId) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    const adminSupabase = createAdminClient();
-
-    // Resolve profiles.id for this auth user
-    const { data: profile } = await adminSupabase
-      .from('profiles')
-      .select('id')
-      .or(`id.eq.${userId},auth_user_id.eq.${userId}`)
-      .limit(1)
-      .maybeSingle();
-
-    const profileId = profile?.id || userId;
-
-    const { data: deliverables, error } = await adminSupabase
-      .from('deliverables')
-      .select('*')
-      .or(`user_id.eq.${profileId},user_id.eq.${userId}`)
-      .order('created_at', { ascending: false });
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+    // Merge with local store items
+    const localItems = getLocalDeliverablesByUser(userId);
+    for (const item of localItems) {
+      if (!deliverables.some((d) => d.id === item.id || d.share_slug === item.share_slug)) {
+        deliverables.push(item);
+      }
     }
 
     return NextResponse.json({ deliverables });

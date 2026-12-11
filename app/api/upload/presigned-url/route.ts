@@ -1,22 +1,17 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { getAuthenticatedOrBypassUser } from '@/lib/supabase/server';
 import { getPresignedUploadUrl, MAX_FILE_SIZE_BYTES, ALLOWED_MIME_TYPES } from '@/lib/r2';
 
 export async function POST(request: Request) {
   try {
-    const supabase = await createClient();
-    const { data: { session } } = await supabase.auth.getSession();
-
-    if (!session) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+    const { id: userId } = await getAuthenticatedOrBypassUser();
 
     const body = await request.json();
-    const { filename, contentType, fileSize, uploadType } = body;
+    const { filename, contentType, fileSize } = body;
 
-    if (!filename || !contentType || !fileSize || !uploadType) {
+    if (!filename || !contentType || !fileSize) {
       return NextResponse.json(
-        { error: 'Missing required parameters (filename, contentType, fileSize, uploadType)' },
+        { error: 'Missing required parameters (filename, contentType, fileSize)' },
         { status: 400 }
       );
     }
@@ -40,12 +35,12 @@ export async function POST(request: Request) {
 
     // Sanitize filename to prevent directory traversal
     const cleanFilename = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const fileKey = `deliverables/${session.user.id}/${uploadType}_${Date.now()}_${cleanFilename}`;
+    const fileKey = `deliverables/${userId}/master_${Date.now()}_${cleanFilename}`;
 
     const uploadUrl = await getPresignedUploadUrl(
       fileKey,
       contentType || 'application/octet-stream',
-      uploadType as 'preview' | 'master'
+      'master'
     );
 
     return NextResponse.json({ uploadUrl, fileKey });

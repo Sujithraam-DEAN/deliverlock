@@ -1,61 +1,49 @@
-import { redirect } from 'next/navigation';
-import { createClient } from '@/lib/supabase/server';
+import { getAuthenticatedOrBypassUser } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { isSupabaseAvailable } from '@/lib/supabase/health';
 import DashboardClient from './DashboardClient';
 import { Deliverable } from '@/lib/supabase/types';
+import { DEFAULT_USER, getLocalDeliverablesByUser, LocalDeliverable } from '@/lib/localStore';
+
+export const dynamic = 'force-dynamic';
 
 export default async function DashboardPage() {
-  const supabase = await createClient();
-  const { data: { session } } = await supabase.auth.getSession();
+  const sessionUser = await getAuthenticatedOrBypassUser();
+  const profileId = sessionUser.id;
+  let deliverables: LocalDeliverable[] = [];
 
-  if (!session) {
-    redirect('/login');
-  }
+  // Try fetching from Supabase database only when reachable
+  if (await isSupabaseAvailable()) {
+    try {
+      const adminSupabase = createAdminClient();
+      const { data, error } = await adminSupabase
+        .from('deliverables')
+        .select('*')
+        .or(`user_id.eq.${profileId},user_id.eq.${sessionUser.id}`)
+        .order('created_at', { ascending: false });
 
-  const adminSupabase = createAdminClient();
-
-  // 1. Verify or fetch profile row from Supabase
-  let { data: profile } = await adminSupabase
-    .from('profiles')
-    .select('*')
-    .or(`id.eq.${session.user.id},auth_user_id.eq.${session.user.id}`)
-    .limit(1)
-    .maybeSingle();
-
-  // 2. If profile is missing upon visiting dashboard, provision it immediately
-  if (!profile) {
-    const { data: newProfile, error: profileErr } = await adminSupabase
-      .from('profiles')
-      .upsert({
-        id: session.user.id,
-        auth_user_id: session.user.id,
-        email: session.user.email || '',
-        full_name: session.user.user_metadata?.full_name || null,
-        razorpay_account_verified: false,
-      })
-      .select('*')
-      .single();
-
-    if (!profileErr && newProfile) {
-      profile = newProfile;
+      if (!error && data) {
+        deliverables = data as LocalDeliverable[];
+      }
+    } catch (dbErr) {
+      console.warn('Database query fallback to local store:', dbErr);
     }
   }
 
-  const profileId = profile?.id || session.user.id;
-
-  // 3. Fetch initial deliverables for freelancer
-  const { data: deliverables } = await adminSupabase
-    .from('deliverables')
-    .select('*')
-    .or(`user_id.eq.${profileId},user_id.eq.${session.user.id}`)
-    .order('created_at', { ascending: false });
+  // Merge any local store items that might not be in Supabase
+  const localItems = getLocalDeliverablesByUser(profileId);
+  for (const item of localItems) {
+    if (!deliverables.some((d) => d.id === item.id || d.share_slug === item.share_slug)) {
+      deliverables.push(item);
+    }
+  }
 
   return (
     <DashboardClient
-      userEmail={session.user.email || ''}
+      userEmail={sessionUser.email || DEFAULT_USER.email}
       userId={profileId}
-      profileCreated={!!profile}
-      initialDeliverables={(deliverables || []) as Deliverable[]}
+      profileCreated={true}
+      initialDeliverables={deliverables as unknown as Deliverable[]}
     />
   );
 }

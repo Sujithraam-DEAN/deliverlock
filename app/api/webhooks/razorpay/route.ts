@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { isSupabaseAvailable } from '@/lib/supabase/health';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { fulfillDeliverable } from '@/lib/payments/fulfill';
 
@@ -44,17 +45,23 @@ export async function POST(request: Request) {
     const eventId = event.event_id || event.id || `evt_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const eventType = event.event || 'unknown';
 
-    const supabase = createAdminClient();
+    const supabaseOnline = await isSupabaseAvailable();
+    const supabase = supabaseOnline ? createAdminClient() : null;
 
-    // 2. Check processed_webhook_events for idempotency
-    const { data: existingEvent } = await supabase
-      .from('processed_webhook_events')
-      .select('event_id')
-      .eq('event_id', eventId)
-      .single();
+    if (supabase) {
+      try {
+        const { data: existingEvent } = await supabase
+          .from('processed_webhook_events')
+          .select('event_id')
+          .eq('event_id', eventId)
+          .maybeSingle();
 
-    if (existingEvent) {
-      return NextResponse.json({ status: 'already_processed', message: 'Event already processed' }, { status: 200 });
+        if (existingEvent) {
+          return NextResponse.json({ status: 'already_processed', message: 'Event already processed' }, { status: 200 });
+        }
+      } catch (err) {
+        console.warn('Webhook idempotency check skipped due to DB connectivity:', err);
+      }
     }
 
     const origin = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
@@ -73,11 +80,15 @@ export async function POST(request: Request) {
 
       if (!deliverableId) {
         console.warn('[Razorpay Webhook] deliverable_id missing from payment notes');
-        await supabase.from('processed_webhook_events').insert({
-          event_id: eventId,
-          event_type: eventType,
-          processed_at: new Date().toISOString(),
-        });
+        if (supabase) {
+          try {
+            await supabase.from('processed_webhook_events').insert({
+              event_id: eventId,
+              event_type: eventType,
+              processed_at: new Date().toISOString(),
+            });
+          } catch {}
+        }
         return NextResponse.json({ status: 'ignored', message: 'Missing deliverable_id in notes' }, { status: 200 });
       }
 
@@ -104,11 +115,15 @@ export async function POST(request: Request) {
         reason: paymentEntity?.error_description || paymentEntity?.error_reason,
       });
 
-      await supabase.from('processed_webhook_events').insert({
-        event_id: eventId,
-        event_type: eventType,
-        processed_at: new Date().toISOString(),
-      });
+      if (supabase) {
+        try {
+          await supabase.from('processed_webhook_events').insert({
+            event_id: eventId,
+            event_type: eventType,
+            processed_at: new Date().toISOString(),
+          });
+        } catch {}
+      }
 
       return NextResponse.json({ status: 'logged', message: 'Payment failure logged' }, { status: 200 });
     }
@@ -125,7 +140,7 @@ export async function POST(request: Request) {
       let deliverableId = notes.deliverable_id;
 
       // If deliverable_id not in notes, look up by payment ID
-      if (!deliverableId && paymentEntity?.id) {
+      if (!deliverableId && paymentEntity?.id && supabase) {
         const { data: paymentRow } = await supabase
           .from('payments')
           .select('deliverable_id')
@@ -136,7 +151,7 @@ export async function POST(request: Request) {
         }
       }
 
-      if (deliverableId) {
+      if (deliverableId && supabase) {
         // Set deliverable status to 'disputed'
         await supabase
           .from('deliverables')
@@ -153,21 +168,29 @@ export async function POST(request: Request) {
         console.warn(`[Razorpay Webhook] Refund/Dispute handled for deliverable ${deliverableId}: tokens revoked, status disputed`);
       }
 
-      await supabase.from('processed_webhook_events').insert({
-        event_id: eventId,
-        event_type: eventType,
-        processed_at: new Date().toISOString(),
-      });
+      if (supabase) {
+        try {
+          await supabase.from('processed_webhook_events').insert({
+            event_id: eventId,
+            event_type: eventType,
+            processed_at: new Date().toISOString(),
+          });
+        } catch {}
+      }
 
       return NextResponse.json({ status: 'dispute_handled', message: 'Refund/Dispute processed successfully' }, { status: 200 });
     }
 
     // Default: record event
-    await supabase.from('processed_webhook_events').insert({
-      event_id: eventId,
-      event_type: eventType,
-      processed_at: new Date().toISOString(),
-    });
+    if (supabase) {
+      try {
+        await supabase.from('processed_webhook_events').insert({
+          event_id: eventId,
+          event_type: eventType,
+          processed_at: new Date().toISOString(),
+        });
+      } catch {}
+    }
 
     return NextResponse.json({ status: 'acknowledged' }, { status: 200 });
   } catch (error: unknown) {
