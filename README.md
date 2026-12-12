@@ -1,49 +1,111 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# DeliverLock
 
-## Getting Started
+A payment-gated file delivery platform for freelancers. Upload raw client deliverables, automatically generate watermarked 720p previews with native FFmpeg, and lock full-resolution master files behind secure paywall links.
 
-First, run the development server:
+**Live Demo:** [https://deliverlock.onrender.com](https://deliverlock.onrender.com)
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+> [!NOTE]
+> **Live Demo Startup Time:** This application runs on Render's free tier, which enters sleep mode after 15 minutes of inactivity. Please allow **1–2 minutes** for the server to wake up on your first visit—subsequent requests and uploads will respond normally.
+
+---
+
+## Key Features
+
+* **Automatic 720p FFmpeg Watermarking:** Processes uploaded raw video deliverables on the server to produce protected 720p watermarked previews while keeping original master files locked in vault storage.
+* **Payment-Gated Delivery Links:** Generate shareable paywall links with custom deliverable titles, pricing (INR), and optional client email addresses.
+* **Instant Unlock & Automated Email Delivery:** Releases master files via an instant on-screen download button and optional Gmail SMTP email delivery powered by Nodemailer.
+* **Freelancer Authentication & Vault Security:** Secured with Supabase Auth (Magic Link and Fast-Login support) and Row Level Security (RLS).
+* **Production Docker Architecture:** Containerized with native Linux FFmpeg and low-memory encoding presets to handle large raw video uploads reliably without serverless payload caps.
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
+| :--- | :--- |
+| **Framework** | Next.js (App Router), React, TypeScript |
+| **Database & Auth** | Supabase (PostgreSQL, Supabase Auth, Storage, RLS) |
+| **Media Processing** | Native FFmpeg (server-side 720p watermarking) |
+| **Payments & Email** | Razorpay (Checkout & Webhooks), Nodemailer (Gmail SMTP) |
+| **Deployment** | Docker, Render Web Service |
+
+---
+
+## Project Structure
+
+```text
+deliverlock/
+├── app/                  # Next.js App Router pages and API routes
+├── components/           # Reusable UI components (dashboard, upload modal, paywall)
+├── lib/                  # Supabase clients, FFmpeg processing, email & utility helpers
+├── public/               # Static assets
+├── scripts/              # Utility and setup scripts
+├── supabase/migrations/  # Database schema and RLS migrations
+├── Dockerfile            # Production Node.js + native FFmpeg container config
+└── .dockerignore
 ```
 
-Open https://deliverlock.onrender.com with your browser to see the result.
+---
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Getting Started (Local Development)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### Prerequisites
 
-## Learn More
+* **Node.js** (v18 or higher)
+* **FFmpeg** installed and available in your system `PATH`
+* A **Supabase** project (with migrations from `supabase/migrations/` applied)
 
-To learn more about Next.js, take a look at the following resources:
+### Setup
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+1. **Clone the repository**
+   ```bash
+   git clone [https://github.com/Sujithraam-DEAN/deliverlock.git](https://github.com/Sujithraam-DEAN/deliverlock.git)
+   cd deliverlock
+   ```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+2. **Install dependencies**
+   ```bash
+   npm install
+   ```
 
+3. **Configure environment variables**
+   Create a `.env.local` file in the root directory:
+   ```env
+   NEXT_PUBLIC_APP_URL=http://localhost:3000
+   NEXT_PUBLIC_SUPABASE_URL=your_supabase_project_url
+   NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
+   SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
 
-## Live Demo & Deployment (Render)
+   # Optional: Automated client email delivery via Gmail SMTP
+   SMTP_USER=your_gmail_address
+   SMTP_PASS=your_16_char_google_app_password
 
-**Live App:** [DeliverLock on Render](https://deliverlock.onrender.com)
+   # Optional: Payment checkout & webhooks
+   # Add your Razorpay API keys and webhook secret here
+   ```
 
-DeliverLock is deployed as a Dockerized Web Service on [Render](https://render.com) rather than a serverless host so it can process large raw video uploads and run native server-side **FFmpeg** 720p watermarking reliably.
+4. **Run the development server**
+   ```bash
+   npm run dev
+   ```
+   Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-### Deploy Your Own Instance
+---
 
-1. Push or fork this repository to GitHub (the root `Dockerfile` installs Node.js and native `ffmpeg`).
+## Deployment (Render + Docker)
+
+DeliverLock is deployed as a Dockerized Web Service on [Render](https://render.com) instead of a serverless host so it can handle large raw video uploads (bypassing typical 4.5 MB serverless body limits) and execute native server-side **FFmpeg** watermarking reliably.
+
+1. Fork or push this repository to GitHub (the root `Dockerfile` installs Node.js and native `ffmpeg`).
 2. In the [Render Dashboard](https://dashboard.render.com), create a new **Web Service**, connect your repository, and select **Docker** as the runtime.
-3. Configure the required environment variables under **Environment**:
-   - `NEXT_PUBLIC_APP_URL` — Your live Render URL (e.g., `https://deliverlock.onrender.com`)
-   - `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` — Supabase project credentials
-   - `SUPABASE_SERVICE_ROLE_KEY` — Supabase service role key for server-side uploads and database writes
-   - `SMTP_USER` and `SMTP_PASS` *(Optional)* — Gmail address and Google App Password for automated client emails
-   - Razorpay keys *(if payment checkout/webhooks are enabled)*
-4. Click **Deploy Web Service**. Once Render assigns your live URL, update `NEXT_PUBLIC_APP_URL`, add the URL under **Supabase → Authentication → URL Configuration**, and trigger a rebuild.
+3. Add the required environment variables under **Environment** (`NEXT_PUBLIC_APP_URL`, Supabase keys, optional `SMTP_USER`/`SMTP_PASS`, and Razorpay keys).
+4. Click **Deploy Web Service**. Once Render assigns your live `.onrender.com` URL:
+   * Update `NEXT_PUBLIC_APP_URL` to match your live Render URL and trigger a rebuild.
+   * Add your Render URL under **Supabase → Authentication → URL Configuration** (`Site URL` and `Redirect URLs`).
+   * Point your Razorpay webhook URL (if enabled) to your Render domain.
+
+---
+
+## Author
+
+Built by **Sujith Raam M** — [GitHub](https://github.com/Sujithraam-DEAN)
