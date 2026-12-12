@@ -1,5 +1,6 @@
 import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import type { Readable } from 'stream';
 
 const R2_ACCOUNT_ID = process.env.R2_ACCOUNT_ID || '';
 const R2_ACCESS_KEY_ID = process.env.R2_ACCESS_KEY_ID || '';
@@ -136,13 +137,14 @@ export async function getPresignedPreviewUrl(fileKey: string): Promise<string> {
 }
 
 /**
- * Upload a file buffer directly to R2 bucket (raw or preview)
+ * Upload a file buffer or stream directly to R2 bucket (raw or preview)
  */
 export async function uploadToR2(
   fileKey: string,
-  body: Buffer | Uint8Array | string,
+  body: Buffer | Uint8Array | string | Readable,
   contentType: string,
-  uploadType: 'preview' | 'master' = 'master'
+  uploadType: 'preview' | 'master' = 'master',
+  contentLength?: number
 ): Promise<void> {
   const bucketName = uploadType === 'preview' ? R2_PREVIEW_BUCKET_NAME : R2_RAW_BUCKET_NAME;
 
@@ -151,6 +153,7 @@ export async function uploadToR2(
     Key: fileKey,
     Body: body,
     ContentType: contentType,
+    ...(typeof contentLength === 'number' ? { ContentLength: contentLength } : {}),
   });
 
   await r2Client.send(command);

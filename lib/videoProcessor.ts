@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'child_process';
+import { spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
@@ -10,51 +10,25 @@ export interface VideoProcessorOptions {
 }
 
 const DEFAULT_PREVIEW_DURATION_SECONDS = 20;
-let cachedFfmpegPath: string | null = null;
 
-function resolveFfmpegPath(): string {
-  if (cachedFfmpegPath) {
-    return cachedFfmpegPath;
-  }
-
-  // Prefer system ffmpeg on PATH (often newer/faster locally)
-  try {
-    const check = spawnSync('ffmpeg', ['-version'], { windowsHide: true, timeout: 2000 });
-    if (check.status === 0) {
-      cachedFfmpegPath = 'ffmpeg';
-      return cachedFfmpegPath;
-    }
-  } catch {
-    // Fall through to bundled binary
-  }
-
-  // Fallback to @ffmpeg-installer/ffmpeg (essential for Vercel serverless)
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const installer = require('@ffmpeg-installer/ffmpeg') as { path?: string };
-    if (installer?.path && fs.existsSync(installer.path)) {
-      cachedFfmpegPath = installer.path;
-      return cachedFfmpegPath;
-    }
-  } catch {
-    // Ignore if optional package not present
-  }
-
-  cachedFfmpegPath = 'ffmpeg';
-  return cachedFfmpegPath;
+export function getTempDir(): string {
+  return process.platform === 'win32' ? os.tmpdir() : '/tmp';
 }
 
-function runFfmpeg(ffmpegBin: string, args: string[]): Promise<void> {
+function runFfmpeg(args: string[]): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    const child = spawn(ffmpegBin, args, { windowsHide: true });
+    const child = spawn('ffmpeg', args, { windowsHide: true });
     let stderr = '';
 
     child.stderr.on('data', (chunk) => {
       stderr += chunk.toString();
+      if (stderr.length > 4096) {
+        stderr = stderr.slice(-2048);
+      }
     });
 
     child.on('error', (err) => {
-      reject(new Error(`Failed to execute FFmpeg binary (${ffmpegBin}): ${err.message}`));
+      reject(new Error(`Failed to execute system ffmpeg binary: ${err.message}`));
     });
 
     child.on('close', (code) => {
@@ -76,6 +50,12 @@ function buildFfmpegArgs(
 ): string[] {
   return [
     '-y',
+    '-threads',
+    '1',
+    '-filter_threads',
+    '1',
+    '-filter_complex_threads',
+    '1',
     '-t',
     String(maxDurationSeconds),
     '-i',
@@ -88,12 +68,12 @@ function buildFfmpegArgs(
     'libx264',
     '-preset',
     'ultrafast',
+    '-tune',
+    'zerolatency',
     '-crf',
     '28',
     '-pix_fmt',
     'yuv420p',
-    '-threads',
-    '0',
     ...audioCodecArgs,
     '-movflags',
     '+faststart',
@@ -102,11 +82,12 @@ function buildFfmpegArgs(
 }
 
 /**
- * Automatically process raw video deliverable into a fast 720p watermarked preview:
- * - Caps preview duration (default 20s) and frame rate (24fps) for fast encoding
+ * Automatically process raw video deliverable into a fast, low-memory 720p watermarked preview:
+ * - Uses system `ffmpeg` binary (e.g. /usr/bin/ffmpeg in Linux Docker)
+ * - Uses `-preset ultrafast -threads 1` and single-threaded filter graph to stay within 512 MB RAM
+ * - Caps preview duration (default 20s) and frame rate (24fps)
  * - Downscales to max 720p without upscaling smaller videos
  * - Scales public/watermark.png cleanly to 110px height in the bottom-right corner
- * - Uses libx264 -preset ultrafast with +faststart for instant web playback
  */
 export async function processVideo(
   inputPath: string,
@@ -150,7 +131,7 @@ export async function processVideo(
   const resolvedOutputPath = outputPath
     ? path.resolve(outputPath)
     : path.join(
-        os.tmpdir(),
+        getTempDir(),
         `preview_${Date.now()}_${Math.random().toString(36).substring(2, 9)}.mp4`
       );
 
@@ -159,13 +140,11 @@ export async function processVideo(
     fs.mkdirSync(outputDir, { recursive: true });
   }
 
-  const ffmpegBin = resolveFfmpegPath();
   const isMp4Container = /\.(mp4|m4v)$/i.test(resolvedInputPath);
   const primaryAudioArgs = isMp4Container ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '96k'];
 
   try {
     await runFfmpeg(
-      ffmpegBin,
       buildFfmpegArgs(
         resolvedInputPath,
         resolvedWatermarkPath,
@@ -178,7 +157,6 @@ export async function processVideo(
     // Retry once with AAC re-encode if stream copy failed on an incompatible audio codec
     if (isMp4Container) {
       await runFfmpeg(
-        ffmpegBin,
         buildFfmpegArgs(
           resolvedInputPath,
           resolvedWatermarkPath,

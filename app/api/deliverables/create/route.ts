@@ -134,21 +134,27 @@ export async function POST(request: Request) {
         let tempPrev: string | null = null;
         try {
           const { downloadFromR2, uploadToR2 } = await import('@/lib/r2');
-          const { processVideo } = await import('@/lib/videoProcessor');
+          const { processVideo, getTempDir } = await import('@/lib/videoProcessor');
           const path = (await import('path')).default;
           const fs = (await import('fs')).default;
-          const os = (await import('os')).default;
 
           const rawBuffer = await downloadFromR2(masterFileKey, 'raw');
-          tempRaw = path.join(os.tmpdir(), `bg_raw_${Date.now()}_${path.basename(masterFileKey)}`);
-          tempPrev = path.join(os.tmpdir(), `bg_prev_${Date.now()}.mp4`);
+          const tmpDir = getTempDir();
+          tempRaw = path.join(tmpDir, `bg_raw_${Date.now()}_${path.basename(masterFileKey)}`);
+          tempPrev = path.join(tmpDir, `bg_prev_${Date.now()}.mp4`);
           await fs.promises.writeFile(tempRaw, rawBuffer);
 
           await processVideo(tempRaw, tempPrev);
 
-          const previewBuffer = await fs.promises.readFile(tempPrev);
+          const previewStats = await fs.promises.stat(tempPrev);
           const generatedPreviewKey = `deliverables/${userId}/preview_${Date.now()}_auto.mp4`;
-          await uploadToR2(generatedPreviewKey, previewBuffer, 'video/mp4', 'preview');
+          await uploadToR2(
+            generatedPreviewKey,
+            fs.createReadStream(tempPrev),
+            'video/mp4',
+            'preview',
+            previewStats.size
+          );
 
           // Update local store
           const { updateLocalDeliverable } = await import('@/lib/localStore');
