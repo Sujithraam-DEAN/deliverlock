@@ -29,8 +29,21 @@ To learn more about Next.js, take a look at the following resources:
 
 You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
 
-## Deploy on Vercel
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Live Demo & Deployment (Render)
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+**Live App:** [DeliverLock on Render](https://deliverlock.onrender.com)
+
+DeliverLock is deployed as a Dockerized Web Service on [Render](https://render.com) rather than a serverless host so it can process large raw video uploads and run native server-side **FFmpeg** 720p watermarking reliably.
+
+### Deploy Your Own Instance
+
+1. Push or fork this repository to GitHub (the root `Dockerfile` installs Node.js and native `ffmpeg`).
+2. In the [Render Dashboard](https://dashboard.render.com), create a new **Web Service**, connect your repository, and select **Docker** as the runtime.
+3. Configure the required environment variables under **Environment**:
+   - `NEXT_PUBLIC_APP_URL` — Your live Render URL (e.g., `https://deliverlock.onrender.com`)
+   - `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` — Supabase project credentials
+   - `SUPABASE_SERVICE_ROLE_KEY` — Supabase service role key for server-side uploads and database writes
+   - `SMTP_USER` and `SMTP_PASS` *(Optional)* — Gmail address and Google App Password for automated client emails
+   - Razorpay keys *(if payment checkout/webhooks are enabled)*
+4. Click **Deploy Web Service**. Once Render assigns your live URL, update `NEXT_PUBLIC_APP_URL`, add the URL under **Supabase → Authentication → URL Configuration**, and trigger a rebuild.
